@@ -163,6 +163,237 @@ public final class ModelContextToXml {
         return out;
     }
 
+    /** Share of the character budget used for full XML when the model does not fit; the rest goes to the concept index. */
+    static final int FULL_XML_BUDGET_PERCENT = 60;
+    /** Characters kept free for closing tags and the index footer. */
+    private static final int CLOSING_RESERVE_CHARS = 400;
+
+    /** Outcome of {@link #toXmlWithinBudget}: the XML plus what was sent in full, as index lines, or not at all. */
+    public static final class BudgetedXml {
+        public String xml = "";
+        public boolean truncated;
+        public int totalElements, totalRelationships, totalViews;
+        public int fullElements, fullRelationships, fullViews;
+        public int indexedElements, indexedRelationships, indexedViews;
+
+        public int omittedElements() {
+            return totalElements - fullElements - indexedElements;
+        }
+
+        public int omittedRelationships() {
+            return totalRelationships - fullRelationships - indexedRelationships;
+        }
+
+        public int omittedViews() {
+            return totalViews - fullViews - indexedViews;
+        }
+
+        /** Percentage of elements + relationships + views sent with full detail. */
+        public int percentSentInFull() {
+            int total = totalElements + totalRelationships + totalViews;
+            if (total == 0) return 100;
+            return (int) ((fullElements + fullRelationships + fullViews) * 100L / total);
+        }
+
+        /** User-facing warning, or empty when the whole model was sent. */
+        public String warningText() {
+            if (!truncated) return "";
+            StringBuilder w = new StringBuilder();
+            w.append("⚠ MODEL TOO LARGE FOR THE CONTEXT WINDOW — the LLM saw only ").append(percentSentInFull())
+                    .append("% of the model in full.\n");
+            w.append("  Full detail:   ").append(counts(fullElements, totalElements, fullRelationships, totalRelationships,
+                    fullViews, totalViews)).append("\n");
+            if (indexedElements + indexedRelationships + indexedViews > 0) {
+                w.append("  Names only:    ").append(indexedElements).append(" elements, ").append(indexedRelationships)
+                        .append(" relationships, ").append(indexedViews)
+                        .append(" views (no documentation or view layout)\n");
+            }
+            int oe = omittedElements(), or = omittedRelationships(), ov = omittedViews();
+            if (oe + or + ov > 0) {
+                w.append("  Not sent:      ").append(oe).append(" elements, ").append(or).append(" relationships, ")
+                        .append(ov).append(" views\n");
+            }
+            w.append("  The answer may miss or duplicate content. To send more: select the folder or view you are asking about "
+                    + "(it is sent first), raise Context size on the Settings tab, or ask an analysis question so the model "
+                    + "is reviewed in several passes.");
+            return w.toString();
+        }
+
+        private static String counts(int fe, int te, int fr, int tr, int fv, int tv) {
+            return fe + "/" + te + " elements, " + fr + "/" + tr + " relationships, " + fv + "/" + tv + " views";
+        }
+    }
+
+    /**
+     * Serialize the model for a single LLM request within {@code maxChars}. If the full XML fits, it is returned unchanged.
+     * Otherwise about {@value #FULL_XML_BUDGET_PERCENT}% of the budget holds full XML (priority views and folders first,
+     * cut per view and per element so it never overshoots), and the rest holds a {@code <conceptIndex>} with one short
+     * line per remaining element, relationship and view so the LLM still knows they exist.
+     */
+    public static BudgetedXml toXmlWithinBudget(IArchimateModel model, int maxChars,
+            List<IFolder> priorityFolders, List<IArchimateDiagramModel> priorityDiagrams) {
+        BudgetedXml r = new BudgetedXml();
+        if (model == null) return r;
+        List<IFolder> orderedFolders = orderFolders(model.getFolders(), priorityFolders);
+        List<IArchimateDiagramModel> orderedDiagrams = orderDiagrams(collectAllDiagramModels(model), priorityDiagrams);
+        List<EObject> concepts = new ArrayList<>();
+        collectConcepts(orderedFolders, concepts);
+        for (EObject c : concepts) {
+            if (c instanceof IArchimateRelationship) r.totalRelationships++;
+            else r.totalElements++;
+        }
+        r.totalViews = orderedDiagrams.size();
+
+        String full = toXml(model, 0, priorityFolders, priorityDiagrams);
+        if (maxChars <= 0 || full.length() <= maxChars) {
+            r.xml = full;
+            r.fullElements = r.totalElements;
+            r.fullRelationships = r.totalRelationships;
+            r.fullViews = r.totalViews;
+            return r;
+        }
+        r.truncated = true;
+        int hardLimit = Math.max(0, maxChars - CLOSING_RESERVE_CHARS);
+        int fullLimit = (int) ((long) hardLimit * FULL_XML_BUDGET_PERCENT / 100);
+
+        StringBuilder sb = new StringBuilder();
+        appendDocumentPreamble(sb);
+        sb.append("  <archimateModel name=\"").append(escape(model.getName())).append("\">\n");
+
+        // 1) Views in full while they fit (each view whole or not at all).
+        Set<IArchimateDiagramModel> fullViews = new LinkedHashSet<>();
+        StringBuilder views = new StringBuilder();
+        for (IArchimateDiagramModel dm : orderedDiagrams) {
+            StringBuilder one = new StringBuilder();
+            appendOneView(one, dm, 3);
+            if (sb.length() + views.length() + one.length() + 60 > fullLimit) continue;
+            views.append(one);
+            fullViews.add(dm);
+        }
+        if (views.length() > 0) {
+            sb.append("    <viewsAndDiagrams>\n").append(views).append("    </viewsAndDiagrams>\n");
+        }
+        r.fullViews = fullViews.size();
+
+        // 2) Folders in full, element by element, until the full-XML budget is used.
+        Set<EObject> fullConcepts = new LinkedHashSet<>();
+        for (IFolder f : orderedFolders) {
+            if (appendFolderBudgeted(sb, f, 2, fullLimit, fullConcepts)) break;
+        }
+        for (EObject c : fullConcepts) {
+            if (c instanceof IArchimateRelationship) r.fullRelationships++;
+            else r.fullElements++;
+        }
+
+        // 3) Name-only index of everything else: elements, then relationships, then views.
+        sb.append("    <conceptIndex note=\"Too large to send in full. One line per remaining concept, without documentation or "
+                + "layout. E = element (type id name), R = relationship (type id source -&gt; target), V = view (name, node count). "
+                + "These concepts already exist: refer to them by id or exact name, do not create duplicates.\">\n");
+        int dropped = 0;
+        for (EObject c : concepts) {
+            if (fullConcepts.contains(c) || !(c instanceof IArchimateElement)) continue;
+            if (appendIndexLine(sb, elementIndexLine((IArchimateElement) c), hardLimit)) r.indexedElements++;
+            else dropped++;
+        }
+        for (EObject c : concepts) {
+            if (fullConcepts.contains(c) || !(c instanceof IArchimateRelationship)) continue;
+            if (appendIndexLine(sb, relationshipIndexLine((IArchimateRelationship) c), hardLimit)) r.indexedRelationships++;
+            else dropped++;
+        }
+        for (IArchimateDiagramModel dm : orderedDiagrams) {
+            if (fullViews.contains(dm)) continue;
+            if (appendIndexLine(sb, viewIndexLine(dm), hardLimit)) r.indexedViews++;
+            else dropped++;
+        }
+        if (dropped > 0) {
+            sb.append("      ... ").append(dropped).append(" more concepts/views not listed (context limit)\n");
+        }
+        sb.append("    </conceptIndex>\n");
+        sb.append("  </archimateModel>\n</model>");
+        r.xml = sb.toString();
+        return r;
+    }
+
+    private static void collectConcepts(List<IFolder> folders, List<EObject> out) {
+        if (folders == null) return;
+        for (IFolder f : folders) {
+            if (f == null) continue;
+            for (EObject e : f.getElements()) {
+                if (e instanceof IArchimateElement || e instanceof IArchimateRelationship) out.add(e);
+            }
+            collectConcepts(f.getFolders(), out);
+        }
+    }
+
+    /** Appends a folder subtree member by member; returns true once the budget stops further output (tags stay closed). */
+    private static boolean appendFolderBudgeted(StringBuilder sb, IFolder folder, int indent, int limit, Set<EObject> emitted) {
+        if (folder == null) return false;
+        String pad = repeat("  ", indent);
+        String name = folder.getName() != null ? folder.getName() : "";
+        String typeName = folder.getType() != null ? folder.getType().getName() : "";
+        String open = pad + "<folder name=\"" + escape(name) + "\" type=\"" + escape(typeName) + "\">\n";
+        if (sb.length() + open.length() > limit) return true;
+        sb.append(open);
+        boolean stopped = false;
+        for (EObject e : folder.getElements()) {
+            if (!(e instanceof IArchimateElement || e instanceof IArchimateRelationship)) continue;
+            StringBuilder one = new StringBuilder();
+            appendFolderMember(one, e, indent + 1);
+            if (sb.length() + one.length() > limit) {
+                stopped = true;
+                break;
+            }
+            sb.append(one);
+            emitted.add(e);
+        }
+        if (!stopped && folder.getFolders() != null) {
+            for (IFolder child : folder.getFolders()) {
+                if (appendFolderBudgeted(sb, child, indent + 1, limit, emitted)) {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        sb.append(pad).append("</folder>\n");
+        return stopped;
+    }
+
+    private static void appendOneView(StringBuilder sb, IArchimateDiagramModel dm, int indent) {
+        String pad = repeat("  ", indent);
+        String name = dm.getName() != null ? dm.getName() : "";
+        String viewpoint = dm.getViewpoint() != null ? dm.getViewpoint() : "";
+        sb.append(pad).append("<view name=\"").append(escape(name)).append("\" viewpoint=\"").append(escape(viewpoint)).append("\">\n");
+        appendDiagramContent(sb, dm, indent + 1);
+        sb.append(pad).append("</view>\n");
+    }
+
+    private static boolean appendIndexLine(StringBuilder sb, String line, int limit) {
+        if (sb.length() + line.length() + 1 > limit) return false;
+        sb.append(line).append('\n');
+        return true;
+    }
+
+    static String elementIndexLine(IArchimateElement el) {
+        return "      E " + el.eClass().getName() + " " + escape(el.getId()) + " \"" + escape(el.getName()) + "\"";
+    }
+
+    static String relationshipIndexLine(IArchimateRelationship rel) {
+        String type = rel.eClass().getName();
+        if (type.endsWith("Relationship")) type = type.substring(0, type.length() - "Relationship".length());
+        String src = rel.getSource() != null ? rel.getSource().getName() : "";
+        String tgt = rel.getTarget() != null ? rel.getTarget().getName() : "";
+        String line = "      R " + type + " " + escape(rel.getId()) + " \"" + escape(src) + "\" -&gt; \"" + escape(tgt) + "\"";
+        if (rel.getName() != null && !rel.getName().isEmpty()) line += " name=\"" + escape(rel.getName()) + "\"";
+        return line;
+    }
+
+    static String viewIndexLine(IArchimateDiagramModel dm) {
+        DiagramUsage u = new DiagramUsage();
+        collectDiagramUsage(dm, u);
+        return "      V \"" + escape(dm.getName()) + "\" (" + u.elementIds.size() + " elements, " + u.relationshipIds.size()
+                + " relationships)";
+    }
+
     /** Put priority items first, then the rest in original order; no duplicates. */
     private static List<IFolder> orderFolders(List<IFolder> all, List<IFolder> priority) {
         if (priority == null || priority.isEmpty()) return all != null ? all : new ArrayList<>();

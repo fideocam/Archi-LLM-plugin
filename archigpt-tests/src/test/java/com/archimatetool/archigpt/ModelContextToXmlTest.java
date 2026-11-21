@@ -114,6 +114,71 @@ public class ModelContextToXmlTest {
         assertTrue("Should escape &", xml.contains("&amp;"));
     }
 
+    @Test
+    public void toXmlWithinBudget_modelFits_returnsFullXmlWithoutWarning() throws Exception {
+        if (!ARCHI_AVAILABLE) return;
+        Object model = createModelWithAssignment("Small");
+        Object r = budgeted(model, 100_000);
+        assertFalse((Boolean) field(r, "truncated"));
+        assertEquals("", r.getClass().getMethod("warningText").invoke(r));
+        String xml = (String) field(r, "xml");
+        assertTrue(xml.contains("The customer."));
+        assertFalse(xml.contains("<conceptIndex"));
+        assertEquals(2, field(r, "fullElements"));
+        assertEquals(1, field(r, "fullRelationships"));
+    }
+
+    @Test
+    public void toXmlWithinBudget_largeModel_staysUnderCapAndIndexesTheRest() throws Exception {
+        if (!ARCHI_AVAILABLE) return;
+        Object model = createModelWithManyActors("Large", 300);
+        int cap = 12_000;
+        Object r = budgeted(model, cap);
+        String xml = (String) field(r, "xml");
+        assertTrue((Boolean) field(r, "truncated"));
+        assertTrue("XML must not exceed the cap, was " + xml.length(), xml.length() <= cap);
+        assertTrue(xml.contains("<conceptIndex"));
+        assertTrue(xml.contains("</conceptIndex>"));
+        assertTrue("Must still close the document", xml.endsWith("</model>"));
+        assertTrue("Index lines carry type, id and name", xml.contains("      E BusinessActor id-actor-"));
+        int full = (Integer) field(r, "fullElements");
+        int indexed = (Integer) field(r, "indexedElements");
+        int omitted = (Integer) r.getClass().getMethod("omittedElements").invoke(r);
+        assertEquals(300, field(r, "totalElements"));
+        assertTrue("Some elements sent in full", full > 0);
+        assertTrue("Some elements listed in the index", indexed > 0);
+        assertEquals(300, full + indexed + omitted);
+        String warning = (String) r.getClass().getMethod("warningText").invoke(r);
+        assertTrue(warning.contains("MODEL TOO LARGE"));
+        assertTrue(warning.contains(full + "/300 elements"));
+    }
+
+    private static Object budgeted(Object model, int cap) throws Exception {
+        Class<?> modelClass = Class.forName("com.archimatetool.model.IArchimateModel");
+        return ModelContextToXml.class.getMethod("toXmlWithinBudget", modelClass, int.class, java.util.List.class,
+                java.util.List.class).invoke(null, model, cap, null, null);
+    }
+
+    private static Object field(Object o, String name) throws Exception {
+        return o.getClass().getField(name).get(o);
+    }
+
+    private static Object createModelWithManyActors(String modelName, int count) throws Exception {
+        Object model = createEmptyModel(modelName);
+        Class<?> factoryClass = Class.forName("com.archimatetool.model.IArchimateFactory");
+        Object factory = factoryClass.getField("eINSTANCE").get(null);
+        Class<?> eObjectClass = Class.forName("org.eclipse.emf.ecore.EObject");
+        for (int i = 0; i < count; i++) {
+            Object actor = factoryClass.getMethod("createBusinessActor").invoke(factory);
+            actor.getClass().getMethod("setName", String.class).invoke(actor, "Actor " + i);
+            actor.getClass().getMethod("setId", String.class).invoke(actor, "id-actor-" + i);
+            actor.getClass().getMethod("setDocumentation", String.class).invoke(actor,
+                    "Documentation for actor " + i + " that makes the full XML considerably longer than an index line.");
+            addToDefaultFolder(model, actor, eObjectClass);
+        }
+        return model;
+    }
+
     private static Object createEmptyModel(String name) throws Exception {
         Class<?> factoryClass = Class.forName("com.archimatetool.model.IArchimateFactory");
         Object factory = factoryClass.getField("eINSTANCE").get(null);

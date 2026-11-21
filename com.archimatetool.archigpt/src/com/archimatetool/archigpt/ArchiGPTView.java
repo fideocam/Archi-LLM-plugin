@@ -1498,13 +1498,15 @@ public class ArchiGPTView extends ViewPart {
         final boolean primaryDiagramChunkFilterApplied = diagramChunkFilterApplied;
 
         String modelXmlForRequest;
+        ModelContextToXml.BudgetedXml budgetedXml = null;
         if (model == null) {
             modelXmlForRequest = "";
         } else if (!chunkedAnalysis) {
             if (singleAnalysisChunk != null) {
                 modelXmlForRequest = singleAnalysisChunk.xml;
             } else {
-                modelXmlForRequest = ModelContextToXml.toXml(model, maxXmlChars, priorityFolders, priorityDiagrams);
+                budgetedXml = ModelContextToXml.toXmlWithinBudget(model, maxXmlChars, priorityFolders, priorityDiagrams);
+                modelXmlForRequest = budgetedXml.xml;
             }
         } else if (analysisPlannedChunks != null && !analysisPlannedChunks.isEmpty()) {
             modelXmlForRequest = analysisPlannedChunks.get(0).xml;
@@ -1514,7 +1516,11 @@ public class ArchiGPTView extends ViewPart {
 
         // Show exactly what we send in the GUI so the user can verify the model is included
         int xmlLen = modelXmlForRequest != null ? modelXmlForRequest.length() : 0;
+        final String truncationWarning = budgetedXml != null ? budgetedXml.warningText() : "";
         StringBuilder summary = new StringBuilder();
+        if (!truncationWarning.isEmpty()) {
+            summary.append(truncationWarning).append("\n\n");
+        }
         summary.append("Payload order: model XML first (views before folders within the cap), then your request.\n\n");
         if (model != null) {
             summary.append("Active model sent to Ollama: \"").append(model.getName() != null ? model.getName() : "").append("\"\n\n");
@@ -1648,9 +1654,12 @@ public class ArchiGPTView extends ViewPart {
             }
 
             private void finishRequest(String message) {
+                final String shown = truncationWarning.isEmpty() || message == null || message.startsWith("Cancelled")
+                        ? message
+                        : truncationWarning + "\n\n" + message;
                 Display.getDefault().asyncExec(() -> {
                     if (responseWidget != null && !responseWidget.isDisposed()) {
-                        responseWidget.setText(message);
+                        responseWidget.setText(shown);
                     }
                     if (saveAsButton != null && !saveAsButton.isDisposed()) {
                         boolean fromMainTab = responseWidget == responseText;
