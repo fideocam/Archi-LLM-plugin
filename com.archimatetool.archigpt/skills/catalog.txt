@@ -31,3 +31,6 @@ ea/uneven-technology.md
 ea/uneven-data.md
 ea/uneven-motivation.md
 ea/uneven-alternatives.md
+ea/domain-coverage.md
+ea/missing-ownership.md
+ea/decision-fitness.md
