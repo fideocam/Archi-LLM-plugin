@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<fragment>
+   <extension
+         point="org.eclipse.ui.preferencePages">
+      <page
+            id="com.archimatetool.archigpt.preferences.provider"
+            category="com.archimatetool.archigpt.preferences"
+            name="LLM provider"
+            class="com.archimatetool.archigpt.preferences.ExternalProviderPreferencePage">
+      </page>
+   </extension>
+</fragment>

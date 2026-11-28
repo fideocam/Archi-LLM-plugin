@@ -1,9 +1,14 @@
 # ArchiGPT with external LLM providers
 
-`ArchiGPT-external.archiplugin` is the ArchiGPT plugin built with support for OpenAI, Azure OpenAI,
-Anthropic, Google Gemini and OpenAI-compatible endpoints, in addition to local Ollama.
+`ArchiGPT-external.archiplugin` is ArchiGPT plus the optional **external-LLM fragment**
+(`com.archimatetool.archigpt.external`): OpenAI, Azure OpenAI, Anthropic, Google Gemini and
+OpenAI-compatible endpoints, in addition to local Ollama.
 
-- Build: `scripts/build-external.sh` (from the `feature/external-llm` branch).
+It contains two jars: the same core plugin as the local build, and the fragment. The local-only build in
+`export/latest/` contains only the core jar and no cloud code.
+
+- Build: `scripts/build-external.sh` (local-only: `scripts/build-local.sh`).
 - Install: Archi → Help → Manage Archi Plug-ins → Install from file.
-- It has the same bundle id as the regular plugin in `export/latest/`; install only one of them.
-- Configure under Window → Preferences → ArchiGPT. With an external provider, prompts and model XML leave your machine.
+- Configure: Window → Preferences → ArchiGPT → LLM provider. With an external provider, prompts and model XML leave your machine.
+- Going back to local-only: installing `export/latest/ArchiGPT.archiplugin` replaces the core jar but does not remove
+  the fragment jar; delete `com.archimatetool.archigpt.external_*.jar` from Archi's `dropins` folder as well.

@@ -23,6 +23,12 @@
       <version>${project.version}</version>
     </dependency>
     <dependency>
+      <!-- Optional external-LLM fragment: only the tests need it on the classpath. -->
+      <groupId>com.archimatetool.archigpt</groupId>
+      <artifactId>com.archimatetool.archigpt.external</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
       <groupId>junit</groupId>
       <artifactId>junit</artifactId>
       <version>4.13.2</version>

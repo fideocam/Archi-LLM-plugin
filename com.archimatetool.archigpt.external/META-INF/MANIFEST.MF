@@ -1,0 +1,11 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: ArchiGPT External LLM Support
+Bundle-SymbolicName: com.archimatetool.archigpt.external
+Bundle-Version: 1.0.0.qualifier
+Bundle-Vendor: ArchiGPT
+Bundle-RequiredExecutionEnvironment: JavaSE-1.8
+Fragment-Host: com.archimatetool.archigpt;bundle-version="[1.0.0,2.0.0)"
+Require-Bundle: org.eclipse.ui,
+ org.eclipse.jface,
+ org.eclipse.swt

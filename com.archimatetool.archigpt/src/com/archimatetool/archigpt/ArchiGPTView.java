@@ -1368,7 +1368,7 @@ public class ArchiGPTView extends ViewPart {
             return;
         }
         try {
-            LlmClientFactory.validateConfiguration();
+            ExternalLlm.validateConfiguration();
         } catch (IllegalArgumentException ex) {
             destResponse.setText(ex.getMessage());
             return;
@@ -1426,7 +1426,7 @@ public class ArchiGPTView extends ViewPart {
 
         // Ollama: discover context (POST /api/show) unless -Darchigpt.ollamaNumCtx is set; size XML to leave reply headroom.
         // External providers (Window > Preferences > ArchiGPT): use the "estimated context" preference instead.
-        final boolean useOllama = ArchiGPTPreferences.isOllama();
+        final boolean useOllama = !ExternalLlm.isExternalSelected();
         int reportedOllamaCtx = lastReportedCtx;
         if (useOllama) {
             try {
@@ -1439,9 +1439,9 @@ public class ArchiGPTView extends ViewPart {
         final int uiNumCtx = parseContextSizeField();
         final int numCtxForOllama = useOllama
                 ? LlmContextConfig.resolveOllamaNumCtx(reportedOllamaCtx, uiNumCtx, useModelMax)
-                : ArchiGPTPreferences.getEstimatedContextTokens();
+                : ExternalLlm.estimatedContextTokens();
         // Ollama takes num_ctx; external APIs take a max output token count.
-        final int completionParam = useOllama ? numCtxForOllama : ArchiGPTPreferences.getMaxOutputTokens();
+        final int completionParam = useOllama ? numCtxForOllama : ExternalLlm.maxOutputTokens();
         int overheadEstimate = UserMessageBuilder.estimateNonXmlOverheadChars(selectionContextFinal, promptFinal,
                 skillBodyFinal);
         final int maxXmlChars = LlmContextConfig.resolveMaxXmlChars(numCtxForOllama,
@@ -1546,8 +1546,8 @@ public class ArchiGPTView extends ViewPart {
         }
         summary.append("Selection context: ").append(selectionContextFinal != null && !selectionContextFinal.isEmpty() ? selectionContextFinal.trim() : "(none)").append("\n\n");
         if (!useOllama) {
-            summary.append("LLM provider: ").append(ArchiGPTPreferences.providerDisplayName())
-                    .append(". Model: ").append(ArchiGPTPreferences.getProviderModel())
+            summary.append("LLM provider: ").append(ExternalLlm.displayName())
+                    .append(". Model: ").append(ExternalLlm.model())
                     .append(". Estimated input context (for XML cap): ").append(numCtxForOllama).append(" tokens")
                     .append(". Max output tokens: ").append(completionParam).append(".\n")
                     .append("Your prompts and model XML are sent to this external service (change it in Window → Preferences → ArchiGPT).\n\n");
@@ -1666,9 +1666,9 @@ public class ArchiGPTView extends ViewPart {
         userRequestedCancel = false;
         currentConnectionRef = new AtomicReference<>();
         setRequestInProgress(true);
-        destResponse.setText("Connecting to " + ArchiGPTPreferences.providerDisplayName() + "…");
+        destResponse.setText("Connecting to " + ExternalLlm.displayName() + "…");
 
-        currentJob = new Job("ArchiGPT – " + ArchiGPTPreferences.providerDisplayName()) {
+        currentJob = new Job("ArchiGPT – " + ExternalLlm.displayName()) {
             private void updateStatus(String message) {
                 Display.getDefault().asyncExec(() -> {
                     if (responseWidget != null && !responseWidget.isDisposed()) {
@@ -1701,7 +1701,7 @@ public class ArchiGPTView extends ViewPart {
                 String toShow = "";
                 try {
                     LLMClient client = useOllama ? new OllamaClient(ollamaBaseUrlResolved, ollamaModelResolved)
-                            : LlmClientFactory.createClient();
+                            : ExternalLlm.createClient();
                     if (!client.checkConnection()) {
                         finishRequest(useOllama
                                 ? "Cannot reach Ollama at " + ollamaBaseUrlResolved
@@ -1710,7 +1710,7 @@ public class ArchiGPTView extends ViewPart {
                                         + ". Check Window → Preferences → ArchiGPT (base URL, API key, model).");
                         return Status.OK_STATUS;
                     }
-                    updateStatus("Connection OK. Sending request to " + ArchiGPTPreferences.providerDisplayName()
+                    updateStatus("Connection OK. Sending request to " + ExternalLlm.displayName()
                             + ". Waiting for response (this may take a minute)…");
                     try {
                         if (analysisPlannedChunks != null && !analysisPlannedChunks.isEmpty()) {

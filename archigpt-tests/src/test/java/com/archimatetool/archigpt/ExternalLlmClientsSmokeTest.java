@@ -51,14 +51,14 @@ public class ExternalLlmClientsSmokeTest {
 
     @Test
     public void archiGptPreferences_requiresApiKeyByProvider() {
-        assertFalse(ArchiGPTPreferences.requiresApiKey(ArchiGPTPreferences.PROVIDER_OLLAMA));
-        assertTrue(ArchiGPTPreferences.requiresApiKey(ArchiGPTPreferences.PROVIDER_OPENAI));
-        assertTrue(ArchiGPTPreferences.requiresApiKey(ArchiGPTPreferences.PROVIDER_GOOGLE));
+        assertFalse(ExternalLlmPreferences.requiresApiKey(ExternalLlmPreferences.PROVIDER_OLLAMA));
+        assertTrue(ExternalLlmPreferences.requiresApiKey(ExternalLlmPreferences.PROVIDER_OPENAI));
+        assertTrue(ExternalLlmPreferences.requiresApiKey(ExternalLlmPreferences.PROVIDER_GOOGLE));
     }
 
     @Test
     public void archiGptPreferences_providerDisplayNameByProvider() {
-        assertEquals("OpenAI", ArchiGPTPreferences.providerDisplayName(ArchiGPTPreferences.PROVIDER_OPENAI));
-        assertEquals("Ollama (local)", ArchiGPTPreferences.providerDisplayName(ArchiGPTPreferences.PROVIDER_OLLAMA));
+        assertEquals("OpenAI", ExternalLlmPreferences.providerDisplayName(ExternalLlmPreferences.PROVIDER_OPENAI));
+        assertEquals("Ollama (local)", ExternalLlmPreferences.providerDisplayName(ExternalLlmPreferences.PROVIDER_OLLAMA));
     }
 }
