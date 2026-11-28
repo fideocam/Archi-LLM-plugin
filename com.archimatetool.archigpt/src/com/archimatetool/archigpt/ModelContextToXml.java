@@ -16,8 +16,12 @@ import com.archimatetool.model.IArchimateDiagramModel;
 import com.archimatetool.model.IArchimateElement;
 import com.archimatetool.model.IArchimateModel;
 import com.archimatetool.model.IArchimateRelationship;
+import com.archimatetool.model.IConnectable;
 import com.archimatetool.model.IDiagramModel;
+import com.archimatetool.model.IDiagramModelArchimateConnection;
 import com.archimatetool.model.IDiagramModelArchimateObject;
+import com.archimatetool.model.IDiagramModelConnection;
+import com.archimatetool.model.IDiagramModelContainer;
 import com.archimatetool.model.IFolder;
 import com.archimatetool.model.FolderType;
 
@@ -89,9 +93,7 @@ public final class ModelContextToXml {
         sb.append("    <folder name=\"").append(escape(name)).append("\" type=\"").append(escape(typeName)).append("\">\n");
         if (folder.getElements() != null) {
             for (EObject e : folder.getElements()) {
-                if (e instanceof IArchimateElement) {
-                    appendElement(sb, (IArchimateElement) e, 3);
-                }
+                appendFolderMember(sb, e, 3);
             }
         }
         sb.append("    </folder>\n");
@@ -161,6 +163,237 @@ public final class ModelContextToXml {
         return out;
     }
 
+    /** Share of the character budget used for full XML when the model does not fit; the rest goes to the concept index. */
+    static final int FULL_XML_BUDGET_PERCENT = 60;
+    /** Characters kept free for closing tags and the index footer. */
+    private static final int CLOSING_RESERVE_CHARS = 400;
+
+    /** Outcome of {@link #toXmlWithinBudget}: the XML plus what was sent in full, as index lines, or not at all. */
+    public static final class BudgetedXml {
+        public String xml = "";
+        public boolean truncated;
+        public int totalElements, totalRelationships, totalViews;
+        public int fullElements, fullRelationships, fullViews;
+        public int indexedElements, indexedRelationships, indexedViews;
+
+        public int omittedElements() {
+            return totalElements - fullElements - indexedElements;
+        }
+
+        public int omittedRelationships() {
+            return totalRelationships - fullRelationships - indexedRelationships;
+        }
+
+        public int omittedViews() {
+            return totalViews - fullViews - indexedViews;
+        }
+
+        /** Percentage of elements + relationships + views sent with full detail. */
+        public int percentSentInFull() {
+            int total = totalElements + totalRelationships + totalViews;
+            if (total == 0) return 100;
+            return (int) ((fullElements + fullRelationships + fullViews) * 100L / total);
+        }
+
+        /** User-facing warning, or empty when the whole model was sent. */
+        public String warningText() {
+            if (!truncated) return "";
+            StringBuilder w = new StringBuilder();
+            w.append("⚠ MODEL TOO LARGE FOR THE CONTEXT WINDOW — the LLM saw only ").append(percentSentInFull())
+                    .append("% of the model in full.\n");
+            w.append("  Full detail:   ").append(counts(fullElements, totalElements, fullRelationships, totalRelationships,
+                    fullViews, totalViews)).append("\n");
+            if (indexedElements + indexedRelationships + indexedViews > 0) {
+                w.append("  Names only:    ").append(indexedElements).append(" elements, ").append(indexedRelationships)
+                        .append(" relationships, ").append(indexedViews)
+                        .append(" views (no documentation or view layout)\n");
+            }
+            int oe = omittedElements(), or = omittedRelationships(), ov = omittedViews();
+            if (oe + or + ov > 0) {
+                w.append("  Not sent:      ").append(oe).append(" elements, ").append(or).append(" relationships, ")
+                        .append(ov).append(" views\n");
+            }
+            w.append("  The answer may miss or duplicate content. To send more: select the folder or view you are asking about "
+                    + "(it is sent first), raise Context size on the Settings tab, or ask an analysis question so the model "
+                    + "is reviewed in several passes.");
+            return w.toString();
+        }
+
+        private static String counts(int fe, int te, int fr, int tr, int fv, int tv) {
+            return fe + "/" + te + " elements, " + fr + "/" + tr + " relationships, " + fv + "/" + tv + " views";
+        }
+    }
+
+    /**
+     * Serialize the model for a single LLM request within {@code maxChars}. If the full XML fits, it is returned unchanged.
+     * Otherwise about {@value #FULL_XML_BUDGET_PERCENT}% of the budget holds full XML (priority views and folders first,
+     * cut per view and per element so it never overshoots), and the rest holds a {@code <conceptIndex>} with one short
+     * line per remaining element, relationship and view so the LLM still knows they exist.
+     */
+    public static BudgetedXml toXmlWithinBudget(IArchimateModel model, int maxChars,
+            List<IFolder> priorityFolders, List<IArchimateDiagramModel> priorityDiagrams) {
+        BudgetedXml r = new BudgetedXml();
+        if (model == null) return r;
+        List<IFolder> orderedFolders = orderFolders(model.getFolders(), priorityFolders);
+        List<IArchimateDiagramModel> orderedDiagrams = orderDiagrams(collectAllDiagramModels(model), priorityDiagrams);
+        List<EObject> concepts = new ArrayList<>();
+        collectConcepts(orderedFolders, concepts);
+        for (EObject c : concepts) {
+            if (c instanceof IArchimateRelationship) r.totalRelationships++;
+            else r.totalElements++;
+        }
+        r.totalViews = orderedDiagrams.size();
+
+        String full = toXml(model, 0, priorityFolders, priorityDiagrams);
+        if (maxChars <= 0 || full.length() <= maxChars) {
+            r.xml = full;
+            r.fullElements = r.totalElements;
+            r.fullRelationships = r.totalRelationships;
+            r.fullViews = r.totalViews;
+            return r;
+        }
+        r.truncated = true;
+        int hardLimit = Math.max(0, maxChars - CLOSING_RESERVE_CHARS);
+        int fullLimit = (int) ((long) hardLimit * FULL_XML_BUDGET_PERCENT / 100);
+
+        StringBuilder sb = new StringBuilder();
+        appendDocumentPreamble(sb);
+        sb.append("  <archimateModel name=\"").append(escape(model.getName())).append("\">\n");
+
+        // 1) Views in full while they fit (each view whole or not at all).
+        Set<IArchimateDiagramModel> fullViews = new LinkedHashSet<>();
+        StringBuilder views = new StringBuilder();
+        for (IArchimateDiagramModel dm : orderedDiagrams) {
+            StringBuilder one = new StringBuilder();
+            appendOneView(one, dm, 3);
+            if (sb.length() + views.length() + one.length() + 60 > fullLimit) continue;
+            views.append(one);
+            fullViews.add(dm);
+        }
+        if (views.length() > 0) {
+            sb.append("    <viewsAndDiagrams>\n").append(views).append("    </viewsAndDiagrams>\n");
+        }
+        r.fullViews = fullViews.size();
+
+        // 2) Folders in full, element by element, until the full-XML budget is used.
+        Set<EObject> fullConcepts = new LinkedHashSet<>();
+        for (IFolder f : orderedFolders) {
+            if (appendFolderBudgeted(sb, f, 2, fullLimit, fullConcepts)) break;
+        }
+        for (EObject c : fullConcepts) {
+            if (c instanceof IArchimateRelationship) r.fullRelationships++;
+            else r.fullElements++;
+        }
+
+        // 3) Name-only index of everything else: elements, then relationships, then views.
+        sb.append("    <conceptIndex note=\"Too large to send in full. One line per remaining concept, without documentation or "
+                + "layout. E = element (type id name), R = relationship (type id source -&gt; target), V = view (name, node count). "
+                + "These concepts already exist: refer to them by id or exact name, do not create duplicates.\">\n");
+        int dropped = 0;
+        for (EObject c : concepts) {
+            if (fullConcepts.contains(c) || !(c instanceof IArchimateElement)) continue;
+            if (appendIndexLine(sb, elementIndexLine((IArchimateElement) c), hardLimit)) r.indexedElements++;
+            else dropped++;
+        }
+        for (EObject c : concepts) {
+            if (fullConcepts.contains(c) || !(c instanceof IArchimateRelationship)) continue;
+            if (appendIndexLine(sb, relationshipIndexLine((IArchimateRelationship) c), hardLimit)) r.indexedRelationships++;
+            else dropped++;
+        }
+        for (IArchimateDiagramModel dm : orderedDiagrams) {
+            if (fullViews.contains(dm)) continue;
+            if (appendIndexLine(sb, viewIndexLine(dm), hardLimit)) r.indexedViews++;
+            else dropped++;
+        }
+        if (dropped > 0) {
+            sb.append("      ... ").append(dropped).append(" more concepts/views not listed (context limit)\n");
+        }
+        sb.append("    </conceptIndex>\n");
+        sb.append("  </archimateModel>\n</model>");
+        r.xml = sb.toString();
+        return r;
+    }
+
+    private static void collectConcepts(List<IFolder> folders, List<EObject> out) {
+        if (folders == null) return;
+        for (IFolder f : folders) {
+            if (f == null) continue;
+            for (EObject e : f.getElements()) {
+                if (e instanceof IArchimateElement || e instanceof IArchimateRelationship) out.add(e);
+            }
+            collectConcepts(f.getFolders(), out);
+        }
+    }
+
+    /** Appends a folder subtree member by member; returns true once the budget stops further output (tags stay closed). */
+    private static boolean appendFolderBudgeted(StringBuilder sb, IFolder folder, int indent, int limit, Set<EObject> emitted) {
+        if (folder == null) return false;
+        String pad = repeat("  ", indent);
+        String name = folder.getName() != null ? folder.getName() : "";
+        String typeName = folder.getType() != null ? folder.getType().getName() : "";
+        String open = pad + "<folder name=\"" + escape(name) + "\" type=\"" + escape(typeName) + "\">\n";
+        if (sb.length() + open.length() > limit) return true;
+        sb.append(open);
+        boolean stopped = false;
+        for (EObject e : folder.getElements()) {
+            if (!(e instanceof IArchimateElement || e instanceof IArchimateRelationship)) continue;
+            StringBuilder one = new StringBuilder();
+            appendFolderMember(one, e, indent + 1);
+            if (sb.length() + one.length() > limit) {
+                stopped = true;
+                break;
+            }
+            sb.append(one);
+            emitted.add(e);
+        }
+        if (!stopped && folder.getFolders() != null) {
+            for (IFolder child : folder.getFolders()) {
+                if (appendFolderBudgeted(sb, child, indent + 1, limit, emitted)) {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        sb.append(pad).append("</folder>\n");
+        return stopped;
+    }
+
+    private static void appendOneView(StringBuilder sb, IArchimateDiagramModel dm, int indent) {
+        String pad = repeat("  ", indent);
+        String name = dm.getName() != null ? dm.getName() : "";
+        String viewpoint = dm.getViewpoint() != null ? dm.getViewpoint() : "";
+        sb.append(pad).append("<view name=\"").append(escape(name)).append("\" viewpoint=\"").append(escape(viewpoint)).append("\">\n");
+        appendDiagramContent(sb, dm, indent + 1);
+        sb.append(pad).append("</view>\n");
+    }
+
+    private static boolean appendIndexLine(StringBuilder sb, String line, int limit) {
+        if (sb.length() + line.length() + 1 > limit) return false;
+        sb.append(line).append('\n');
+        return true;
+    }
+
+    static String elementIndexLine(IArchimateElement el) {
+        return "      E " + el.eClass().getName() + " " + escape(el.getId()) + " \"" + escape(el.getName()) + "\"";
+    }
+
+    static String relationshipIndexLine(IArchimateRelationship rel) {
+        String type = rel.eClass().getName();
+        if (type.endsWith("Relationship")) type = type.substring(0, type.length() - "Relationship".length());
+        String src = rel.getSource() != null ? rel.getSource().getName() : "";
+        String tgt = rel.getTarget() != null ? rel.getTarget().getName() : "";
+        String line = "      R " + type + " " + escape(rel.getId()) + " \"" + escape(src) + "\" -&gt; \"" + escape(tgt) + "\"";
+        if (rel.getName() != null && !rel.getName().isEmpty()) line += " name=\"" + escape(rel.getName()) + "\"";
+        return line;
+    }
+
+    static String viewIndexLine(IArchimateDiagramModel dm) {
+        DiagramUsage u = new DiagramUsage();
+        collectDiagramUsage(dm, u);
+        return "      V \"" + escape(dm.getName()) + "\" (" + u.elementIds.size() + " elements, " + u.relationshipIds.size()
+                + " relationships)";
+    }
+
     /** Put priority items first, then the rest in original order; no duplicates. */
     private static List<IFolder> orderFolders(List<IFolder> all, List<IFolder> priority) {
         if (priority == null || priority.isEmpty()) return all != null ? all : new ArrayList<>();
@@ -226,9 +459,7 @@ public final class ModelContextToXml {
         String typeName = folder.getType() != null ? folder.getType().getName() : "";
         sb.append(pad).append("<folder name=\"").append(escape(name)).append("\" type=\"").append(escape(typeName)).append("\">\n");
         for (EObject e : folder.getElements()) {
-            if (e instanceof IArchimateElement) {
-                appendElement(sb, (IArchimateElement) e, indent + 1);
-            }
+            appendFolderMember(sb, e, indent + 1);
         }
         appendFolders(sb, folder.getFolders(), indent + 1);
         sb.append(pad).append("</folder>\n");
@@ -254,6 +485,35 @@ public final class ModelContextToXml {
     }
 
     /**
+     * Element and relationship ids that appear on at least one view (including nested groups).
+     * Connections are taken from {@code getSourceConnections()} on figures, not from {@code getChildren()}.
+     */
+    public static final class DiagramUsage {
+        public final Set<String> elementIds = new LinkedHashSet<String>();
+        public final Set<String> relationshipIds = new LinkedHashSet<String>();
+    }
+
+    public static DiagramUsage collectDiagramUsage(IArchimateModel model) {
+        DiagramUsage usage = new DiagramUsage();
+        if (model == null) {
+            return usage;
+        }
+        List<IArchimateDiagramModel> all = collectAllDiagramModels(model);
+        for (int i = 0; i < all.size(); i++) {
+            collectDiagramUsage(all.get(i), usage);
+        }
+        return usage;
+    }
+
+    static void collectDiagramUsage(IArchimateDiagramModel diagram, DiagramUsage usage) {
+        if (diagram == null || usage == null) {
+            return;
+        }
+        Set<IDiagramModelConnection> seen = new LinkedHashSet<IDiagramModelConnection>();
+        walkContainer(diagram, usage, seen);
+    }
+
+    /**
      * Find all diagrams in the model that contain the given concept (element or relationship).
      * Used to put the selected element's view(s) first in the XML sent to the LLM.
      */
@@ -262,15 +522,11 @@ public final class ModelContextToXml {
         List<IArchimateDiagramModel> out = new ArrayList<>();
         List<IArchimateDiagramModel> all = collectAllDiagramModels(model);
         for (IArchimateDiagramModel dm : all) {
-            if (dm.getChildren() == null) continue;
-            for (Object child : dm.getChildren()) {
-                if (child instanceof IDiagramModelArchimateObject) {
-                    Object el = ((IDiagramModelArchimateObject) child).getArchimateElement();
-                    if (concept.equals(el)) {
-                        out.add(dm);
-                        break;
-                    }
-                }
+            DiagramUsage usage = new DiagramUsage();
+            collectDiagramUsage(dm, usage);
+            String id = concept.getId();
+            if (id != null && (usage.elementIds.contains(id) || usage.relationshipIds.contains(id))) {
+                out.add(dm);
             }
         }
         return out;
@@ -309,9 +565,7 @@ public final class ModelContextToXml {
             String typeName = folder.getType() != null ? folder.getType().getName() : "";
             sb.append(pad).append("<folder name=\"").append(escape(name)).append("\" type=\"").append(escape(typeName)).append("\">\n");
             for (EObject e : folder.getElements()) {
-                if (e instanceof IArchimateElement) {
-                    appendElement(sb, (IArchimateElement) e, indent + 1);
-                }
+                appendFolderMember(sb, e, indent + 1);
             }
             appendFolders(sb, folder.getFolders(), indent + 1);
             sb.append(pad).append("</folder>\n");
@@ -332,11 +586,25 @@ public final class ModelContextToXml {
         sb.append(pad).append("</viewsAndDiagrams>\n");
     }
 
-    /** Serialize diagram content: nodes (element refs, bounds) and connections (source, target, relationship). */
+    /** Serialize diagram content: nested nodes and connections from figure {@code getSourceConnections()}. */
     private static void appendDiagramContent(StringBuilder sb, IArchimateDiagramModel diagram, int indent) {
-        if (diagram == null || diagram.getChildren() == null) return;
+        if (diagram == null) {
+            return;
+        }
         String pad = repeat("  ", indent);
-        for (Object child : diagram.getChildren()) {
+        Set<IDiagramModelConnection> seen = new LinkedHashSet<IDiagramModelConnection>();
+        appendContainerContent(sb, diagram, pad, seen);
+    }
+
+    private static void appendContainerContent(StringBuilder sb, IDiagramModelContainer container, String pad,
+            Set<IDiagramModelConnection> seen) {
+        if (container == null || container.getChildren() == null) {
+            return;
+        }
+        for (Object child : container.getChildren()) {
+            if (child instanceof IConnectable) {
+                appendSourceConnections(sb, (IConnectable) child, pad, seen);
+            }
             if (child instanceof IDiagramModelArchimateObject) {
                 IDiagramModelArchimateObject dmo = (IDiagramModelArchimateObject) child;
                 IArchimateElement el = dmo.getArchimateElement();
@@ -354,15 +622,69 @@ public final class ModelContextToXml {
                 } catch (Exception ignored) {
                 }
                 sb.append(pad).append("<node elementRef=\"").append(escape(elId)).append("\" name=\"").append(escape(elName))
-                  .append("\" x=\"").append(x).append("\" y=\"").append(y).append("\" width=\"").append(w).append("\" height=\"").append(h).append("\"/>\n");
-            } else if (child instanceof com.archimatetool.model.IDiagramModelConnection) {
-                com.archimatetool.model.IDiagramModelConnection conn = (com.archimatetool.model.IDiagramModelConnection) child;
-                String srcId = conn.getSource() != null ? getDiagramObjectId(conn.getSource()) : "";
-                String tgtId = conn.getTarget() != null ? getDiagramObjectId(conn.getTarget()) : "";
-                String relId = getConnectionRelationshipId(conn);
-                sb.append(pad).append("<connection source=\"").append(escape(srcId)).append("\" target=\"").append(escape(tgtId))
-                  .append("\" relationshipRef=\"").append(escape(relId)).append("\"/>\n");
+                  .append("\" x=\"").append(x).append("\" y=\"").append(y).append("\" width=\"").append(w)
+                  .append("\" height=\"").append(h).append("\"/>\n");
+                appendContainerContent(sb, dmo, pad, seen);
+            } else if (child instanceof IDiagramModelContainer) {
+                appendContainerContent(sb, (IDiagramModelContainer) child, pad, seen);
             }
+        }
+    }
+
+    private static void appendSourceConnections(StringBuilder sb, IConnectable connectable, String pad,
+            Set<IDiagramModelConnection> seen) {
+        if (connectable == null || connectable.getSourceConnections() == null) {
+            return;
+        }
+        for (IDiagramModelConnection conn : connectable.getSourceConnections()) {
+            if (conn == null || !seen.add(conn)) {
+                continue;
+            }
+            String srcId = conn.getSource() != null ? getDiagramObjectId(conn.getSource()) : "";
+            String tgtId = conn.getTarget() != null ? getDiagramObjectId(conn.getTarget()) : "";
+            String relId = getConnectionRelationshipId(conn);
+            sb.append(pad).append("<connection source=\"").append(escape(srcId)).append("\" target=\"").append(escape(tgtId))
+              .append("\" relationshipRef=\"").append(escape(relId)).append("\"/>\n");
+            appendSourceConnections(sb, conn, pad, seen);
+        }
+    }
+
+    private static void walkContainer(IDiagramModelContainer container, DiagramUsage usage,
+            Set<IDiagramModelConnection> seen) {
+        if (container == null || container.getChildren() == null || usage == null) {
+            return;
+        }
+        for (Object child : container.getChildren()) {
+            if (child instanceof IConnectable) {
+                collectSourceConnections((IConnectable) child, usage, seen);
+            }
+            if (child instanceof IDiagramModelArchimateObject) {
+                IDiagramModelArchimateObject dmo = (IDiagramModelArchimateObject) child;
+                IArchimateElement el = dmo.getArchimateElement();
+                if (el != null && el.getId() != null && !el.getId().isEmpty()) {
+                    usage.elementIds.add(el.getId());
+                }
+                walkContainer(dmo, usage, seen);
+            } else if (child instanceof IDiagramModelContainer) {
+                walkContainer((IDiagramModelContainer) child, usage, seen);
+            }
+        }
+    }
+
+    private static void collectSourceConnections(IConnectable connectable, DiagramUsage usage,
+            Set<IDiagramModelConnection> seen) {
+        if (connectable == null || connectable.getSourceConnections() == null) {
+            return;
+        }
+        for (IDiagramModelConnection conn : connectable.getSourceConnections()) {
+            if (conn == null || !seen.add(conn)) {
+                continue;
+            }
+            String relId = getConnectionRelationshipId(conn);
+            if (relId != null && !relId.isEmpty()) {
+                usage.relationshipIds.add(relId);
+            }
+            collectSourceConnections(conn, usage, seen);
         }
     }
 
@@ -374,8 +696,13 @@ public final class ModelContextToXml {
         return "";
     }
 
-    /** Get relationship id from a diagram connection (API may be getArchimateRelationship or getRelationship). */
-    private static String getConnectionRelationshipId(com.archimatetool.model.IDiagramModelConnection conn) {
+    private static String getConnectionRelationshipId(IDiagramModelConnection conn) {
+        if (conn instanceof IDiagramModelArchimateConnection) {
+            IArchimateRelationship rel = ((IDiagramModelArchimateConnection) conn).getArchimateRelationship();
+            if (rel != null && rel.getId() != null) {
+                return rel.getId();
+            }
+        }
         try {
             java.lang.reflect.Method m = conn.getClass().getMethod("getArchimateRelationship");
             Object rel = m.invoke(conn);
@@ -384,40 +711,48 @@ public final class ModelContextToXml {
                 Object id = getId.invoke(rel);
                 return id != null ? id.toString() : "";
             }
-        } catch (Exception e1) {
-            try {
-                java.lang.reflect.Method m = conn.getClass().getMethod("getRelationship");
-                Object rel = m.invoke(conn);
-                if (rel != null) {
-                    java.lang.reflect.Method getId = rel.getClass().getMethod("getId");
-                    Object id = getId.invoke(rel);
-                    return id != null ? id.toString() : "";
-                }
-            } catch (Exception e2) {
-                // ignore
-            }
+        } catch (Exception ignored) {
         }
         return "";
     }
 
+    private static void appendFolderMember(StringBuilder sb, EObject obj, int indent) {
+        if (obj instanceof IArchimateRelationship) {
+            appendRelationship(sb, (IArchimateRelationship) obj, indent);
+        } else if (obj instanceof IArchimateElement) {
+            appendElement(sb, (IArchimateElement) obj, indent);
+        }
+    }
+
+    private static void appendRelationship(StringBuilder sb, IArchimateRelationship rel, int indent) {
+        String pad = repeat("  ", indent);
+        String type = rel.eClass().getName();
+        String name = rel.getName() != null ? rel.getName() : "";
+        String id = rel.getId() != null ? rel.getId() : "";
+        String srcId = rel.getSource() != null && rel.getSource().getId() != null ? rel.getSource().getId() : "";
+        String tgtId = rel.getTarget() != null && rel.getTarget().getId() != null ? rel.getTarget().getId() : "";
+        String attrs = "type=\"" + escape(type) + "\" name=\"" + escape(name) + "\" id=\"" + escape(id)
+                + "\" source=\"" + escape(srcId) + "\" target=\"" + escape(tgtId) + "\"";
+        appendTaggedConcept(sb, pad, "relationship", attrs, rel.getDocumentation());
+    }
+
     private static void appendElement(StringBuilder sb, IArchimateElement element, int indent) {
         String pad = repeat("  ", indent);
-        if (element instanceof IArchimateRelationship) {
-            IArchimateRelationship rel = (IArchimateRelationship) element;
-            String type = rel.eClass().getName();
-            String name = rel.getName() != null ? rel.getName() : "";
-            String id = rel.getId() != null ? rel.getId() : "";
-            String srcId = rel.getSource() != null && rel.getSource().getId() != null ? rel.getSource().getId() : "";
-            String tgtId = rel.getTarget() != null && rel.getTarget().getId() != null ? rel.getTarget().getId() : "";
-            sb.append(pad).append("<relationship type=\"").append(escape(type)).append("\" name=\"").append(escape(name))
-              .append("\" id=\"").append(escape(id)).append("\" source=\"").append(escape(srcId))
-              .append("\" target=\"").append(escape(tgtId)).append("\"/>\n");
+        String type = element.eClass().getName();
+        String name = element.getName() != null ? element.getName() : "";
+        String id = element.getId() != null ? element.getId() : "";
+        String attrs = "type=\"" + escape(type) + "\" name=\"" + escape(name) + "\" id=\"" + escape(id) + "\"";
+        appendTaggedConcept(sb, pad, "element", attrs, element.getDocumentation());
+    }
+
+    private static void appendTaggedConcept(StringBuilder sb, String pad, String tag, String attributes,
+            String documentation) {
+        if (documentation != null && !documentation.isEmpty()) {
+            sb.append(pad).append("<").append(tag).append(" ").append(attributes).append(">\n");
+            sb.append(pad).append("  <documentation>").append(escape(documentation)).append("</documentation>\n");
+            sb.append(pad).append("</").append(tag).append(">\n");
         } else {
-            String type = element.eClass().getName();
-            String name = element.getName() != null ? element.getName() : "";
-            String id = element.getId() != null ? element.getId() : "";
-            sb.append(pad).append("<element type=\"").append(escape(type)).append("\" name=\"").append(escape(name))
-              .append("\" id=\"").append(escape(id)).append("\"/>\n");
+            sb.append(pad).append("<").append(tag).append(" ").append(attributes).append("/>\n");
         }
     }
 

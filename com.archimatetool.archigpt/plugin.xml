@@ -34,6 +34,12 @@
                      value="com.archimatetool.archigpt.view">
                </parameter>
             </command>
+            <command
+                  commandId="com.archimatetool.archigpt.openPreferences"
+                  id="com.archimatetool.archigpt.openPreferences.menu"
+                  label="ArchiGPT Preferences…"
+                  style="push">
+            </command>
          </menu>
       </menuContribution>
       <menuContribution
@@ -73,15 +79,6 @@
                   name="org.eclipse.ui.views.showView.viewId"
                   value="com.archimatetool.archigpt.view">
             </parameter>
-         </command>
-      </menuContribution>
-      <menuContribution
-            locationURI="menu:com.archimatetool.archigpt.menu?after=additions">
-         <command
-               commandId="com.archimatetool.archigpt.openPreferences"
-               id="com.archimatetool.archigpt.openPreferences.menu"
-               label="ArchiGPT Preferences…"
-               style="push">
          </command>
       </menuContribution>
    </extension>

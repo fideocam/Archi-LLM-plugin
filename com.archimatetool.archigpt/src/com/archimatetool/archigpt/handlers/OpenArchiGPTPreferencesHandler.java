@@ -5,7 +5,6 @@ import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
 import org.eclipse.swt.widgets.Shell;
 import org.eclipse.ui.PlatformUI;
-import org.eclipse.ui.dialogs.PreferencesUtil;
 
 import com.archimatetool.archigpt.preferences.ArchiGPTPreferencePage;
 
@@ -20,8 +19,7 @@ public class OpenArchiGPTPreferencesHandler extends AbstractHandler {
         Shell shell = PlatformUI.getWorkbench().getActiveWorkbenchWindow() != null
                 ? PlatformUI.getWorkbench().getActiveWorkbenchWindow().getShell()
                 : null;
-        PreferencesUtil.createPreferenceDialogOn(shell, ArchiGPTPreferencePage.ID, new String[] { ArchiGPTPreferencePage.ID },
-                null).open();
+        ArchiGPTPreferencePage.openDialog(shell);
         return null;
     }
 }

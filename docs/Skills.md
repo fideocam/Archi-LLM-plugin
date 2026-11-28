@@ -57,11 +57,11 @@ Skills complement:
 
 ### With ArchiGPT / Ollama (this repo)
 
-ArchiGPT sends a **fixed system prompt** from `com.archimatetool.archigpt/system-prompt.txt` plus the model XML and user request. It does **not** today load external skill files automatically. To “use a skill” with ArchiGPT you can:
+ArchiGPT sends a **fixed system prompt** from `com.archimatetool.archigpt/system-prompt.txt` plus the model XML and user request. Bundled tools live under `com.archimatetool.archigpt/skills/` (tidy, view, pattern, tech, ea). The **Tools** tab has a **Role** list (Solution architect, Technology architect, Enterprise architect, Model hygiene) and a **Task** list for that role; picking a task fills the prompt on that tab only (the ArchiGPT tab stays freeform) and appends the skill to the user message (not the global system prompt). You can still:
 
 1. **Edit the system prompt** — merge skill content into `system-prompt.txt` (good for behaviors that must always apply to ArchiMate JSON/XML).  
-2. **Put skill text in the user message** — prepend “Follow these rules: …” in the ArchiGPT prompt box (good for experiments without redeploying the plugin).  
-3. **Implement skill loading** — see [Implementing skills in this plugin](#implementing-skills-in-this-plugin-archigpt) below.
+2. **Put extra skill text in the user message** — edit the filled prompt, or prepend rules in the prompt box.  
+3. **Add files to the catalog** — list a new Markdown file in `skills/catalog.txt` (see [Implementing skills in this plugin](#implementing-skills-in-this-plugin-archigpt) below).
 
 ---
 
@@ -148,6 +148,9 @@ If you need **live data** (e.g. query Archi’s model via an API), use **MCP ser
 ## Related files in this repository
 
 - `com.archimatetool.archigpt/system-prompt.txt` — LLM system instructions for ArchiGPT  
-- `docs/EXTERNAL_LLM_PLAN.md`, `docs/CONVERSATIONAL_CHAT.md` — broader LLM integration notes  
+- `com.archimatetool.archigpt/skills/` — bundled Tidy / View / Pattern / Technology / EA tools (`catalog.txt`)  
+- `docs/EXTERNAL_LLM_PLAN.md`, `docs/CONVERSATIONAL_CHAT.md` — broader LLM integration notes
+- `docs/CompanyMetamodel.md` — company templates, specializations, and later metamodel comparison  
+- `docs/ContextEngineeringPlan.md` — AGR, context compression, and ADR memory (issue 22)  
 
 For Cursor-specific skill authoring steps, follow Cursor’s official **create skill** / **Agent Skills** documentation for your installed version, since install paths and discovery rules change over time.

@@ -8,11 +8,12 @@ public final class LlmClientFactory {
 
     private LlmClientFactory() {}
 
+    /** Client for the selected external provider. For Ollama the view builds its own client from the Settings tab. */
     public static LLMClient createClient() {
         return createClientForTesting(
                 ArchiGPTPreferences.getProvider(),
-                ArchiGPTPreferences.getBaseUrl(),
-                ArchiGPTPreferences.getModel(),
+                ArchiGPTPreferences.getProviderBaseUrl(),
+                ArchiGPTPreferences.getProviderModel(),
                 ArchiGPTPreferences.getApiKey());
     }
 
@@ -44,10 +45,13 @@ public final class LlmClientFactory {
      * @throws IllegalArgumentException if required fields are missing for the selected provider
      */
     public static void validateConfiguration() {
+        if (ArchiGPTPreferences.isOllama()) {
+            return;
+        }
         validateInputs(
                 ArchiGPTPreferences.getProvider(),
-                ArchiGPTPreferences.getBaseUrl(),
-                ArchiGPTPreferences.getModel(),
+                ArchiGPTPreferences.getProviderBaseUrl(),
+                ArchiGPTPreferences.getProviderModel(),
                 ArchiGPTPreferences.getApiKey());
     }
 

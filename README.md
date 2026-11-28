@@ -7,7 +7,7 @@ Plugin to connect [Archi](https://www.archimatetool.com/) (ArchiMate modeling) w
 ## Installing the plugin
 
 1. **Get the plugin**  
-   Download `ArchiGPT.archiplugin` from the **export** folder in this repo (or from releases, if available).
+   Prefer a tagged [GitHub Release](https://github.com/fideocam/Archi-LLM-plugin/releases) (`ArchiGPT.archiplugin` attached to the tag). From this repo: **`export/stable/`** is the last known-good copy (updated by hand); **`export/latest/`** is the current Maven build. On **`main`**, these artifacts are the **local Ollama** build only; optional **cloud** provider support lives on branch **`feature/external-llm`** and is not part of `main`.
 
 2. **Close Archi**  
    Quit Archi completely before installing.
@@ -23,10 +23,19 @@ Plugin to connect [Archi](https://www.archimatetool.com/) (ArchiMate modeling) w
 
 ---
 
+## Branches
+
+- **`main`** — Default branch: **Ollama (local LLM)** only, plus **`export/latest/`** (current build) and **`export/stable/`** (last promoted copy).
+- **`feature/external-llm`** — Work-in-progress **external APIs** (OpenAI, Anthropic, Gemini, Azure, etc.). Merge to `main` only when you want cloud support in the default release.
+
+---
+
 ## Prerequisites
 
 - **Archi** — [Download Archi](https://www.archimatetool.com/download/) if you don’t have it.
-- **Ollama** — The plugin talks to [Ollama](https://ollama.com) on your machine. Install Ollama and start it (e.g. run `ollama serve` or use the Ollama app). The plugin uses `http://localhost:11434` and the default model `llama3.2` unless you change settings.
+- **Ollama** — The plugin talks to [Ollama](https://ollama.com). Install Ollama and start it (e.g. run `ollama serve` or use the Ollama app). By default the plugin uses `http://localhost:11434` and model `llama3.2`.
+
+  To use Ollama on **another machine on the LAN**, set the server URL in the ArchiGPT view (**Ollama server**) or in **ArchiGPT → ArchiGPT Preferences…** (also **Window → Preferences → ArchiGPT**), for example `http://192.168.1.10:11434` or just `192.168.1.10`. That host must listen on the network (e.g. `OLLAMA_HOST=0.0.0.0`). You can also set `-Darchigpt.ollamaBaseUrl=http://192.168.1.10:11434` in Archi.ini (`vmargs`).
 
 ---
 
@@ -38,7 +47,10 @@ Plugin to connect [Archi](https://www.archimatetool.com/) (ArchiMate modeling) w
   - *"Describe this view"*
   - *"What business processes use this application?"*
   - *"Remove this element from the diagram"*
-- **Send** — Press **Enter** (or click **Ask ArchiGPT**). Use **Shift+Enter** for a new line. Click **Stop ArchiGPT** to cancel a request.
+- **Send** — On the **ArchiGPT** tab, type a prompt and click **Ask ArchiGPT** or press **Enter** (Shift+Enter for a new line). The **Tools** tab has its own prompt and reply; choosing a tool or running it does not change the ArchiGPT tab. Click **Stop ArchiGPT** (or press Enter again) to cancel a request.
+- **Tool library** — Open the **Tools** tab. Choose a **Role**, then a **Task**. **Solution architect** is one service or system slice. **Technology architect** is hosts, paths, runtimes, and locations (redundancy, security, continuity, and technology choice as this model already shows them). **Enterprise architect** is landscape echo gaps and capability / motivation / migration fragments. **Model hygiene** is catalog versus canvas. The prompt and the reply stay on that tab. Hygiene, view, technology, EA, and “suggest a pattern” stay report-only; **Add …** tasks import a fragment via CHANGES JSON.
+- **Ollama server** — Open the **Settings** tab to see the current model name, set the Ollama URL (default `http://localhost:11434`), pick a model, and **Refresh list**. Click **Preferences…** (or **ArchiGPT → ArchiGPT Preferences…**) to test the connection.
+- **Context size** — On the **Settings** tab, ArchiGPT asks this Ollama server (`POST /api/show`) for the selected model's architecture maximum and shows it as **Ollama max**. That value is not invented by the plugin. Requests default to 32 768 tokens. **Use model max** sends the architecture limit as `num_ctx`, which allocates a KV cache of that size and can time out or run out of GPU memory — even on a large server. If calls fail, uncheck it and try 32768 or 65536.
 - **Result** — The LLM reply appears in the response area. If you asked to add or change the model, the plugin applies the changes and reports what was added or removed.
 
 **Selection matters:** If you select a folder, a diagram, or an element in Archi before asking, the plugin sends that context to the LLM (e.g. “add to this diagram”, “remove this element”).
@@ -69,7 +81,7 @@ Plugin to connect [Archi](https://www.archimatetool.com/) (ArchiMate modeling) w
 
 ## Building from source
 
-If you want to build the plugin yourself (Maven, Eclipse, or Ant), see **[docs/build.md](docs/build.md)**.
+If you want to build the plugin yourself (Maven, Eclipse, or Ant), see **[docs/build.md](docs/build.md)**. With a sibling clone at `../archi` and its product built, run **`scripts/mvn-with-archi.sh clean package`** from the repo root.
 
 ---
 
@@ -89,3 +101,4 @@ You may use, modify, and redistribute this plug-in; **keep the copyright and per
 
 - [Open Group ArchiMate](https://www.opengroup.org/archimate-forum) and [Archi](https://www.archimatetool.com/) for modeling.
 - [Developing Import and Export Plug-ins](https://github.com/archimatetool/archi/wiki/Developing-Import-and-Export-Plug-ins) for Archi plugin development.
+- [Company metamodel](docs/CompanyMetamodel.md) — templates vs living reference, specializations, and later comparison in ArchiGPT.

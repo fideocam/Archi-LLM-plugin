@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 
 import org.junit.After;
 import org.junit.Before;
@@ -55,6 +57,15 @@ public class OllamaClientTest {
 
     private String baseUrl() {
         return "http://localhost:" + server.getAddress().getPort();
+    }
+
+    @Test
+    public void fetchInstalledModelNames_callsTagsApiAndSorts() throws IOException {
+        responseBody = "{\"models\":[{\"name\":\"z:one\"},{\"name\":\"a:two\"}]}";
+        OllamaClient client = new OllamaClient(baseUrl(), "any");
+        List<String> names = client.fetchInstalledModelNames();
+        assertEquals(Arrays.asList("a:two", "z:one"), names);
+        assertEquals("/api/tags", lastRequestPath);
     }
 
     @Test
@@ -118,5 +129,29 @@ public class OllamaClientTest {
         assertEquals(65536, client.fetchReportedContextTokens());
         assertEquals("/api/show", lastRequestPath);
         assertTrue(lastRequestBody != null && lastRequestBody.contains("mymodel"));
+    }
+
+    @Test
+    public void fetchReportedContextTokens_httpErrorReturnsZero() throws IOException {
+        responseCode = 400;
+        responseBody = "{\"error\":\"unknown model\"}";
+        OllamaClient client = new OllamaClient(baseUrl(), "missing");
+        assertEquals(0, client.fetchReportedContextTokens());
+        assertEquals("/api/show", lastRequestPath);
+    }
+
+    @Test
+    public void generateWithSystemPrompt_includesNumCtxOption() throws IOException {
+        OllamaClient client = new OllamaClient(baseUrl(), "llama3.2");
+        client.generateWithSystemPrompt("Sys", "User", null, 131072);
+        assertEquals("/api/chat", lastRequestPath);
+        assertTrue(lastRequestBody.contains("\"num_ctx\":131072"));
+    }
+
+    @Test
+    public void generateWithSystemPrompt_omitsNumCtxWhenNotRequested() throws IOException {
+        OllamaClient client = new OllamaClient(baseUrl(), "llama3.2");
+        client.generateWithSystemPrompt("Sys", "User");
+        assertFalse(lastRequestBody.contains("num_ctx"));
     }
 }

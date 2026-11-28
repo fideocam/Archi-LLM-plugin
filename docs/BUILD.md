@@ -5,8 +5,10 @@ This document describes how to build the ArchiGPT plugin from source. For instal
 ## Build output
 
 - **Maven:** `com.archimatetool.archigpt/target/com.archimatetool.archigpt_*.jar`
-- **Ant:** `build-output/`
-- **Installable package:** `export/ArchiGPT.archiplugin` (for **Help → Manage Archi Plug-ins**)
+- **Ant:** `build-output/` (gitignored JAR output; not an `.archiplugin`)
+- **Latest installable package:** `export/latest/ArchiGPT.archiplugin` — written by Maven and `scripts/create-archiplugin.sh`
+- **Stable installable package:** `export/stable/ArchiGPT.archiplugin` — copy latest here by hand when a build is known-good
+- **Tagged releases:** GitHub Releases (attach `export/latest/ArchiGPT.archiplugin` or the stable copy you just promoted). Do not keep a third plugin zip in the repo.
 
 After building, see the [README](../README.md#installing-the-plugin) for how to install and use the plugin in Archi.
 
@@ -29,7 +31,11 @@ You need a p2 repository that contains Archi’s `com.archimatetool.editor` bund
    ```
    Example if `archi` is next to the plugin repo: `cd ../archi`. Example if you’re in the plugin repo and archi is in `archi/`: `cd archi`.
 
-2. From this repository root, build ArchiGPT:
+2. From this repository root, build ArchiGPT (wrapper sets `-P with-archi`, JAXP limits, and `archi.repo.path` for a sibling `../archi` clone):
+   ```bash
+   scripts/mvn-with-archi.sh clean package
+   ```
+   Or equivalently:
    ```bash
    mvn clean package -P with-archi
    ```
@@ -47,13 +53,17 @@ You need a p2 repository that contains Archi’s `com.archimatetool.editor` bund
 
    **Run tests:** (requires Archi p2 repo as above; tests that need Archi classes are skipped if not on classpath)
    ```bash
+   scripts/mvn-with-archi.sh clean test
+   ```
+   Or:
+   ```bash
    export MAVEN_OPTS="-Djdk.xml.maxGeneralEntitySizeLimit=2147483647 -Djdk.xml.totalEntitySizeLimit=2147483647"
    mvn clean test -P with-archi
    ```
 
-   **Archi model on test classpath (run import/validator tests):** Tests such as `ArchiMateImportFlowTest`, `ArchiMateSchemaValidatorTest`, and `ModelContextToXmlTest` only run when the Archi model classes (e.g. `IArchimateFactory`) are on the classpath. When you use **-P with-archi**, the parent POM sets `archi.on.classpath=true`, which activates the **with-archi-model** profile in `archigpt-tests` and adds the Archi model JAR from your local Archi build to the test classpath. Default path (from `archigpt-tests` module) is `../../archi/com.archimatetool.model/target/com.archimatetool.model-5.8.0-SNAPSHOT.jar` (i.e. `archi` is a sibling of the plugin repo directory). If your layout differs, override the path:
+   **Archi model on test classpath (run import/validator tests):** Tests such as `ArchiMateImportFlowTest`, `ArchiMateSchemaValidatorTest`, and `ModelContextToXmlTest` only run when the Archi model classes (e.g. `IArchimateFactory`) are on the classpath. When you use **-P with-archi**, the parent POM sets `archi.on.classpath=true`, which activates the **with-archi-model** profile in `archigpt-tests` and adds the Archi model JAR from your local Archi build to the test classpath. The default path uses the parent property `archi.version` (must match Archi’s `${revision}`, e.g. `5.9.0-SNAPSHOT`) under `../archi/com.archimatetool.model/target/`. If your layout differs, override the path:
    ```bash
-   mvn test -pl archigpt-tests -P with-archi -Darchi.model.jar.path=/full/path/to/com.archimatetool.model-5.8.0-SNAPSHOT.jar
+   mvn test -pl archigpt-tests -P with-archi -Darchi.model.jar.path=/full/path/to/com.archimatetool.model-5.9.0-SNAPSHOT.jar
    ```
    If those tests are still skipped, the Archi model JAR may have runtime dependencies (e.g. EMF) that are not on the classpath; in that case they only run in an environment where the full Archi/OSGi classpath is available (e.g. Tycho test runtime or Eclipse).
 
@@ -79,7 +89,7 @@ mvn clean package -P with-archi -DskipTests
 
 ### Creating the installable .archiplugin
 
-When you run `mvn clean package -P with-archi` from the repo root, the build creates `export/ArchiGPT.archiplugin` automatically after the plugin JAR is built.
+When you run `mvn clean package -P with-archi` from the repo root, the build creates **`export/latest/ArchiGPT.archiplugin`** automatically after the plugin JAR is built.
 
 To create or update it manually (e.g. after a previous build), run from the repo root:
 
@@ -87,9 +97,17 @@ To create or update it manually (e.g. after a previous build), run from the repo
 ./scripts/create-archiplugin.sh
 ```
 
-(or `sh scripts/create-archiplugin.sh` if the script is not executable). This produces `export/ArchiGPT.archiplugin` for **Help → Manage Archi Plug-ins**.
+(or `sh scripts/create-archiplugin.sh` if the script is not executable). This produces **`export/latest/ArchiGPT.archiplugin`** for **Help → Manage Archi Plug-ins**.
 
-**Auto-build on push:** To have the plugin built and the export updated every time you run `git push`, install the pre-push hook: `cp scripts/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push`. The hook runs the Maven build and refreshes `export/ArchiGPT.archiplugin`; if the export changed, it commits it before pushing. Skip the hook once with `git push --no-verify`.
+**Promote stable:** copy a known-good latest build by hand (this is never overwritten by Maven or the pre-push hook):
+
+```bash
+cp export/latest/ArchiGPT.archiplugin export/stable/ArchiGPT.archiplugin
+```
+
+**Tagged GitHub release:** after you are happy with latest (and optionally after promoting stable), attach that zip to the tag. Releases stay on GitHub, not in a third folder in this repo.
+
+**Auto-build on push:** To have the plugin built and **`export/latest/`** updated every time you run `git push`, install the pre-push hook: `cp scripts/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push`. The hook runs the Maven build and refreshes **`export/latest/ArchiGPT.archiplugin`**; if that file changed, it commits it before pushing. Skip the hook once with `git push --no-verify`.
 
 ### If you only have an Archi installation (no source)
 
