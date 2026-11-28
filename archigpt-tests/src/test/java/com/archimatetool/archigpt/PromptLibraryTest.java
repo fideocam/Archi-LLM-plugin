@@ -20,7 +20,7 @@ public class PromptLibraryTest {
     @Test
     public void catalogLoadsExpectedGroupsAndUniqueIds() {
         List<PromptLibrary.Entry> all = PromptLibrary.all();
-        assertEquals("catalog.txt entries", 33, all.size());
+        assertEquals("catalog.txt entries", 36, all.size());
         Set<String> ids = new HashSet<String>();
         int tidy = 0, view = 0, pattern = 0, ea = 0, tech = 0;
         for (PromptLibrary.Entry e : all) {
@@ -51,14 +51,14 @@ public class PromptLibraryTest {
         assertEquals(3, view);
         assertEquals(9, pattern);
         assertEquals(7, tech);
-        assertEquals(9, ea);
+        assertEquals(12, ea);
         List<PromptLibrary.Entry> solution = PromptLibrary.entriesForRole(PromptLibrary.Role.SOLUTION_ARCHITECT);
         List<PromptLibrary.Entry> technology = PromptLibrary.entriesForRole(PromptLibrary.Role.TECHNOLOGY_ARCHITECT);
         List<PromptLibrary.Entry> eaRole = PromptLibrary.entriesForRole(PromptLibrary.Role.EA);
         List<PromptLibrary.Entry> hygiene = PromptLibrary.entriesForRole(PromptLibrary.Role.HYGIENE);
         assertEquals(9, solution.size());
         assertEquals(7, technology.size());
-        assertEquals(12, eaRole.size());
+        assertEquals(15, eaRole.size());
         assertEquals(5, hygiene.size());
         assertEquals(solution, PromptLibrary.solutionArchitectEntries());
         assertEquals(PromptLibrary.entriesIn(PromptLibrary.Group.EA).size() + 3, eaRole.size());

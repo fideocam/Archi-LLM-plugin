@@ -2,8 +2,30 @@
 .DS_Store
 
 # Eclipse / PDE
+# .project and .classpath stay tracked: they are needed to import the plugin project into Eclipse.
 bin/
 *.class
+.settings/
+.metadata/
+.factorypath
+.apt_generated/
+.apt_generated_tests/
+
+# VS Code / Java language server (the shared Archi-LLM-plugin.code-workspace stays tracked)
+.vscode/
+__CREATED_BY_JAVA_LANGUAGE_SERVER__
+node_modules/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# Editor temp files
+*.swp
+*~
 
 # Maven
 target/
